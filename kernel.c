@@ -114,18 +114,27 @@ char *users_get_current();
 
 char keyboard_read();
 void shell_handle_key(char c);
+#include "serial.h"
+
 void idt_init();
+void timer_init(unsigned int freq_hz);
 void mem_init();
 void fs_init();
 void proc_init();
 void cpu_detect();
 
 void kernel_main() {
+    serial_init();
+    serial_print("[BOOT] DeepithOS kernel_main entered\n");
+
     mem_init();
     fs_init(); 
     proc_init();
     cpu_detect();
-    idt_init();              
+    idt_init();
+    timer_init(100);
+    serial_print("[BOOT] IDT + 100Hz PIT + IRQ1 keyboard initialized\n");
+
     __asm__ volatile("sti");
     cursor_enable();
     clear_screen();

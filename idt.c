@@ -1,3 +1,5 @@
+#include "serial.h"
+
 // IDT Entry structure — 8 bytes each
 struct idt_entry {
     unsigned short base_low;
@@ -13,33 +15,76 @@ struct idt_ptr {
     unsigned int   base;
 } __attribute__((packed));
 
-// 256 IDT entries
+// CPU register state pushed by idt.asm
+struct registers {
+    unsigned int ds;
+    unsigned int edi, esi, ebp, esp, ebx, edx, ecx, eax;
+    unsigned int int_no, err_code;
+    unsigned int eip, cs, eflags, useresp, ss;
+};
+
 struct idt_entry idt[256];
 struct idt_ptr   idtp;
 
-// Assembly functions
 extern void idt_load(struct idt_ptr *ptr);
 
 // PIC functions from pic.c
 void pic_remap();
-void pic_enable_keyboard();
-void pic_eoi();
+void pic_eoi(int irq);
 
 // Print functions from kernel.c
 void print_string(char *str, unsigned char color);
+void print_hex(unsigned int num, unsigned char color);
+void print_int(int num, unsigned char color);
 void print_newline();
 
-// Keyboard handler from keyboard.c
+// Device IRQ handlers
 void keyboard_handler();
 void timer_handler();
 
-// ISR and IRQ handler declarations
-void isr0();
-void isr1();
-void irq0();
-void irq1();
+// Assembly ISR & IRQ stubs
+extern void isr0();  extern void isr1();  extern void isr2();  extern void isr3();
+extern void isr4();  extern void isr5();  extern void isr6();  extern void isr7();
+extern void isr8();  extern void isr9();  extern void isr10(); extern void isr11();
+extern void isr12(); extern void isr13(); extern void isr14(); extern void isr15();
+extern void isr16(); extern void isr17(); extern void isr18(); extern void isr19();
+extern void isr20(); extern void isr21(); extern void isr22(); extern void isr23();
+extern void isr24(); extern void isr25(); extern void isr26(); extern void isr27();
+extern void isr28(); extern void isr29(); extern void isr30(); extern void isr31();
 
-// Set one IDT entry
+extern void irq0();  extern void irq1();  extern void irq2();  extern void irq3();
+extern void irq4();  extern void irq5();  extern void irq6();  extern void irq7();
+extern void irq8();  extern void irq9();  extern void irq10(); extern void irq11();
+extern void irq12(); extern void irq13(); extern void irq14(); extern void irq15();
+
+static const char *exception_messages[32] = {
+    "Division By Zero",
+    "Debug",
+    "Non-Maskable Interrupt",
+    "Breakpoint",
+    "Overflow",
+    "Bound Range Exceeded",
+    "Invalid Opcode",
+    "Device Not Available",
+    "Double Fault",
+    "Coprocessor Segment Overrun",
+    "Invalid TSS",
+    "Segment Not Present",
+    "Stack-Segment Fault",
+    "General Protection Fault",
+    "Page Fault",
+    "Reserved",
+    "x87 Floating-Point Exception",
+    "Alignment Check",
+    "Machine Check",
+    "SIMD Floating-Point Exception",
+    "Virtualization Exception",
+    "Control Protection Exception",
+    "Reserved", "Reserved", "Reserved", "Reserved",
+    "Reserved", "Reserved", "Reserved", "Reserved",
+    "Security Exception", "Reserved"
+};
+
 void idt_set_gate(unsigned char num, unsigned int base,
                   unsigned short sel, unsigned char flags) {
     idt[num].base_low  = (base & 0xFFFF);
@@ -49,49 +94,128 @@ void idt_set_gate(unsigned char num, unsigned int base,
     idt[num].flags     = flags;
 }
 
-// CPU exception handler (called from idt.asm)
-void isr_handler(int num) {
-    print_string("  CPU Exception: ", 0x0C);
-    if (num == 0) print_string("Divide by Zero!", 0x0C);
-    if (num == 1) print_string("Debug!", 0x0C);
+// Kernel Panic on unhandled CPU exceptions
+void isr_handler(struct registers *regs) {
+    unsigned int cr2 = 0;
+    if (regs->int_no == 14) {
+        __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+    }
+
+    const char *msg = (regs->int_no < 32) ? exception_messages[regs->int_no] : "Unknown Exception";
+
+    // Log full crash dump to COM1 serial
+    serial_print("\n[KERNEL PANIC] Exception #");
+    serial_print_int((int)regs->int_no);
+    serial_print(": ");
+    serial_print(msg);
+    serial_print("\n  ERR="); serial_print_hex(regs->err_code);
+    serial_print(" EIP=");  serial_print_hex(regs->eip);
+    serial_print(" CS=");   serial_print_hex(regs->cs);
+    serial_print(" EFLAGS="); serial_print_hex(regs->eflags);
+    if (regs->int_no == 14) {
+        serial_print(" CR2="); serial_print_hex(cr2);
+    }
+    serial_print("\n  EAX="); serial_print_hex(regs->eax);
+    serial_print(" EBX="); serial_print_hex(regs->ebx);
+    serial_print(" ECX="); serial_print_hex(regs->ecx);
+    serial_print(" EDX="); serial_print_hex(regs->edx);
+    serial_print("\n");
+
+    // Display crash banner on VGA
     print_newline();
+    print_string("  [KERNEL PANIC] ", 0x4F);
+    print_string((char *)msg, 0x0C);
+    print_string(" (INT ", 0x0C);
+    print_int((int)regs->int_no, 0x0C);
+    print_string(") EIP=", 0x0C);
+    print_hex(regs->eip, 0x0E);
+    print_string(" ERR=", 0x0C);
+    print_hex(regs->err_code, 0x0E);
+    if (regs->int_no == 14) {
+        print_string(" CR2=", 0x0C);
+        print_hex(cr2, 0x0E);
+    }
+    print_newline();
+
+    // Halt CPU cleanly instead of triple-faulting
+    for (;;) {
+        __asm__ volatile("cli; hlt");
+    }
 }
 
 // Hardware IRQ handler (called from idt.asm)
-void irq_handler(int num) {
-    if (num == 32) timer_handler();
-    if (num == 33) keyboard_handler();
-    pic_eoi();
+void irq_handler(struct registers *regs) {
+    int irq = (int)regs->int_no - 32;
+    if (irq == 0) timer_handler();
+    if (irq == 1) keyboard_handler();
+    pic_eoi(irq);
 }
 
-// Initialize the IDT
 void idt_init() {
     idtp.limit = (sizeof(struct idt_entry) * 256) - 1;
     idtp.base  = (unsigned int)&idt;
 
-    // Clear all entries
-    int i = 0;
-    while (i < 256) {
-        idt_set_gate(i, 0, 0x08, 0x8E);
-        i++;
+    for (int i = 0; i < 256; i++) {
+        idt_set_gate((unsigned char)i, 0, 0x08, 0x8E);
     }
 
-    // CPU exception handlers
-    idt_set_gate(0, (unsigned int)isr0, 0x08, 0x8E);
-    idt_set_gate(1, (unsigned int)isr1, 0x08, 0x8E);
+    // CPU Exceptions 0-31
+    idt_set_gate(0,  (unsigned int)isr0,  0x08, 0x8E);
+    idt_set_gate(1,  (unsigned int)isr1,  0x08, 0x8E);
+    idt_set_gate(2,  (unsigned int)isr2,  0x08, 0x8E);
+    idt_set_gate(3,  (unsigned int)isr3,  0x08, 0x8E);
+    idt_set_gate(4,  (unsigned int)isr4,  0x08, 0x8E);
+    idt_set_gate(5,  (unsigned int)isr5,  0x08, 0x8E);
+    idt_set_gate(6,  (unsigned int)isr6,  0x08, 0x8E);
+    idt_set_gate(7,  (unsigned int)isr7,  0x08, 0x8E);
+    idt_set_gate(8,  (unsigned int)isr8,  0x08, 0x8E);
+    idt_set_gate(9,  (unsigned int)isr9,  0x08, 0x8E);
+    idt_set_gate(10, (unsigned int)isr10, 0x08, 0x8E);
+    idt_set_gate(11, (unsigned int)isr11, 0x08, 0x8E);
+    idt_set_gate(12, (unsigned int)isr12, 0x08, 0x8E);
+    idt_set_gate(13, (unsigned int)isr13, 0x08, 0x8E);
+    idt_set_gate(14, (unsigned int)isr14, 0x08, 0x8E);
+    idt_set_gate(15, (unsigned int)isr15, 0x08, 0x8E);
+    idt_set_gate(16, (unsigned int)isr16, 0x08, 0x8E);
+    idt_set_gate(17, (unsigned int)isr17, 0x08, 0x8E);
+    idt_set_gate(18, (unsigned int)isr18, 0x08, 0x8E);
+    idt_set_gate(19, (unsigned int)isr19, 0x08, 0x8E);
+    idt_set_gate(20, (unsigned int)isr20, 0x08, 0x8E);
+    idt_set_gate(21, (unsigned int)isr21, 0x08, 0x8E);
+    idt_set_gate(22, (unsigned int)isr22, 0x08, 0x8E);
+    idt_set_gate(23, (unsigned int)isr23, 0x08, 0x8E);
+    idt_set_gate(24, (unsigned int)isr24, 0x08, 0x8E);
+    idt_set_gate(25, (unsigned int)isr25, 0x08, 0x8E);
+    idt_set_gate(26, (unsigned int)isr26, 0x08, 0x8E);
+    idt_set_gate(27, (unsigned int)isr27, 0x08, 0x8E);
+    idt_set_gate(28, (unsigned int)isr28, 0x08, 0x8E);
+    idt_set_gate(29, (unsigned int)isr29, 0x08, 0x8E);
+    idt_set_gate(30, (unsigned int)isr30, 0x08, 0x8E);
+    idt_set_gate(31, (unsigned int)isr31, 0x08, 0x8E);
 
-    // Hardware IRQ handlers (remapped to 32+)
-    idt_set_gate(32, (unsigned int)irq0, 0x08, 0x8E);
-    idt_set_gate(33, (unsigned int)irq1, 0x08, 0x8E);
+    // Hardware IRQs 0-15 (remapped to 32-47)
+    idt_set_gate(32, (unsigned int)irq0,  0x08, 0x8E);
+    idt_set_gate(33, (unsigned int)irq1,  0x08, 0x8E);
+    idt_set_gate(34, (unsigned int)irq2,  0x08, 0x8E);
+    idt_set_gate(35, (unsigned int)irq3,  0x08, 0x8E);
+    idt_set_gate(36, (unsigned int)irq4,  0x08, 0x8E);
+    idt_set_gate(37, (unsigned int)irq5,  0x08, 0x8E);
+    idt_set_gate(38, (unsigned int)irq6,  0x08, 0x8E);
+    idt_set_gate(39, (unsigned int)irq7,  0x08, 0x8E);
+    idt_set_gate(40, (unsigned int)irq8,  0x08, 0x8E);
+    idt_set_gate(41, (unsigned int)irq9,  0x08, 0x8E);
+    idt_set_gate(42, (unsigned int)irq10, 0x08, 0x8E);
+    idt_set_gate(43, (unsigned int)irq11, 0x08, 0x8E);
+    idt_set_gate(44, (unsigned int)irq12, 0x08, 0x8E);
+    idt_set_gate(45, (unsigned int)irq13, 0x08, 0x8E);
+    idt_set_gate(46, (unsigned int)irq14, 0x08, 0x8E);
+    idt_set_gate(47, (unsigned int)irq15, 0x08, 0x8E);
 
-    // Remap PIC to avoid exception overlap conflicts
     pic_remap();
-    
-    // Unmask BOTH IRQ0 (Timer) and IRQ1 (Keyboard) on the Master PIC data port.
-    // 0xFC = 11111100b -> Bits 0 and 1 set to 0 (Unmasked/Enabled)
-    __asm__ volatile("outb %0, $0x21" : : "a"((unsigned char)0xFC));
 
-    // Load IDT into the CPU register and enable interrupts globally
+    // Unmask IRQ0 (Timer) and IRQ1 (Keyboard) on Master PIC; keep Slave masked for now
+    __asm__ volatile("outb %0, $0x21" : : "a"((unsigned char)0xFC));
+    __asm__ volatile("outb %0, $0xA1" : : "a"((unsigned char)0xFF));
+
     idt_load(&idtp);
-    __asm__("sti");
 }

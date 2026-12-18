@@ -1,11 +1,11 @@
 # DeepithOS Makefile
 
 CC = gcc
-CFLAGS = -m32 -ffreestanding -fno-pic -c
+CFLAGS = -m32 -ffreestanding -fno-pic -fno-stack-protector -c
 LD = ld
 LDFLAGS = -m elf_i386 -T linker.ld --oformat binary
 
-OBJS = kernel_entry.o kernel.o keyboard.o shell.o idt.o idt_c.o pic.o \
+OBJS = kernel_entry.o kernel.o serial.o keyboard.o shell.o idt.o idt_c.o pic.o \
        timer.o memory.o fs.o process.o sysinfo.o snake.o editor.o users.o clock.o art.o top.o
 
 all: os.bin
@@ -19,8 +19,11 @@ kernel_entry.o: kernel_entry.asm
 idt.o: idt.asm
 	nasm idt.asm -f elf32 -o idt.o
 
-kernel.o: kernel.c
+kernel.o: kernel.c serial.h
 	$(CC) $(CFLAGS) kernel.c -o kernel.o
+
+serial.o: serial.c serial.h ports.h
+	$(CC) $(CFLAGS) serial.c -o serial.o
 
 keyboard.o: keyboard.c
 	$(CC) $(CFLAGS) keyboard.c -o keyboard.o

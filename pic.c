@@ -45,6 +45,9 @@ void pic_enable_keyboard() {
 }
 
 // Send End of Interrupt signal
-void pic_eoi() {
+void pic_eoi(int irq) {
+    if (irq >= 8) {
+        port_write(PIC2_CMD, 0x20);
+    }
     port_write(PIC1_CMD, 0x20);
 }

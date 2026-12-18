@@ -1,20 +1,22 @@
 #include "ports.h"
 
-#define KEYBOARD_PORT 0x60
+#define KEYBOARD_PORT   0x60
 #define KEYBOARD_STATUS 0x64
+#define KBD_BUF_SIZE    256
 
 // State variables
-int shift_pressed = 0;
-int caps_lock = 0;
+static int shift_pressed = 0;
+static int caps_lock = 0;
+
+// Interrupt-driven circular ring buffer
+static volatile char kbd_buf[KBD_BUF_SIZE];
+static volatile unsigned int kbd_head = 0;
+static volatile unsigned int kbd_tail = 0;
 
 unsigned char port_read(unsigned short port) {
     unsigned char result;
     __asm__ volatile("inb %1, %0" : "=a"(result) : "Nd"(port));
     return result;
-}
-
-void keyboard_handler() {
-    // Required by IDT
 }
 
 // Normal keys
@@ -41,56 +43,63 @@ static char scancode_shift_map[128] = {
     '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' '
 };
 
-int keyboard_has_key() {
-    return port_read(KEYBOARD_STATUS) & 0x01;
-}
-
-char keyboard_read() {
-    if (!keyboard_has_key()) return 0;
-
-    unsigned char scancode = port_read(KEYBOARD_PORT);
-
-    // --- HANDLE KEY RELEASES (Break Codes) ---
+static char decode_scancode(unsigned char scancode) {
+    // Handle key releases (Break Codes)
     if (scancode & 0x80) {
         unsigned char released = scancode & 0x7F;
-        if (released == 0x2A || released == 0x36) { // Left or Right Shift released
+        if (released == 0x2A || released == 0x36) {
             shift_pressed = 0;
         }
         return 0;
     }
 
-    // --- HANDLE KEY PRESSES (Make Codes) ---
-    
-    // Check for Shift Press
+    // Shift press
     if (scancode == 0x2A || scancode == 0x36) {
         shift_pressed = 1;
         return 0;
     }
 
-    // Check for Caps Lock toggle
+    // Caps Lock toggle
     if (scancode == 0x3A) {
         caps_lock = !caps_lock;
         return 0;
     }
 
-    // Map the character
     if (scancode < 128) {
-        char c;
-        if (shift_pressed) {
-            c = scancode_shift_map[scancode];
-        } else {
-            c = scancode_map[scancode];
-        }
+        char c = shift_pressed ? scancode_shift_map[scancode] : scancode_map[scancode];
 
-        // Apply Caps Lock logic for alphabetical letters only
         if (caps_lock && c >= 'a' && c <= 'z') {
-            if (!shift_pressed) c -= 32; // Lower to Upper
+            if (!shift_pressed) c -= 32;
         } else if (caps_lock && c >= 'A' && c <= 'Z') {
-            if (shift_pressed) c += 32;  // Shift + Caps = Lowercase
+            if (shift_pressed) c += 32;
         }
-
         return c;
     }
 
     return 0;
+}
+
+// Called from IRQ1 in idt.c
+void keyboard_handler() {
+    if (!(port_read(KEYBOARD_STATUS) & 0x01)) return;
+    unsigned char scancode = port_read(KEYBOARD_PORT);
+    char c = decode_scancode(scancode);
+    if (c != 0) {
+        unsigned int next_head = (kbd_head + 1) % KBD_BUF_SIZE;
+        if (next_head != kbd_tail) {
+            kbd_buf[kbd_head] = c;
+            kbd_head = next_head;
+        }
+    }
+}
+
+int keyboard_has_key() {
+    return kbd_head != kbd_tail;
+}
+
+char keyboard_read() {
+    if (kbd_head == kbd_tail) return 0;
+    char c = kbd_buf[kbd_tail];
+    kbd_tail = (kbd_tail + 1) % KBD_BUF_SIZE;
+    return c;
 }

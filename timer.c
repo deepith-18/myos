@@ -4,15 +4,22 @@ static inline void outb(unsigned short port, unsigned char val) {
 }
 
 unsigned int timer_ticks = 0;
+static unsigned int timer_freq = 100;
 
 void proc_tick();
+
+void timer_init(unsigned int freq_hz) {
+    if (freq_hz == 0) freq_hz = 100;
+    timer_freq = freq_hz;
+    unsigned int divisor = 1193180 / freq_hz;
+    outb(0x43, 0x36); // Channel 0, lobyte/hibyte, mode 3 (square wave)
+    outb(0x40, (unsigned char)(divisor & 0xFF));
+    outb(0x40, (unsigned char)((divisor >> 8) & 0xFF));
+}
 
 void timer_handler() {
     timer_ticks++;
     proc_tick();
-    
-    // Send End of Interrupt (EOI) signal to the Master PIC
-    outb(0x20, 0x20);
 }
 
 unsigned int timer_get_ticks() {
@@ -20,7 +27,7 @@ unsigned int timer_get_ticks() {
 }
 
 unsigned int timer_seconds() {
-    return timer_ticks / 18;
+    return timer_ticks / timer_freq;
 }
 
 // Get minutes since boot
