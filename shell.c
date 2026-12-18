@@ -4,6 +4,9 @@ void clock_run();
 void users_list_all();
 void editor_run(char *fname);
 void snake_game();
+#include "pmm.h"
+#include "vmm.h"
+
 char *cpu_get_vendor();
 unsigned int cpu_get_family();
 unsigned int cpu_get_model();
@@ -160,6 +163,7 @@ if (str_compare(input_buffer, "help")) {
         print_string("  System Commands:", theme_prompt); print_newline();
         print_string("  ----------------------------------------", 0x07); print_newline();
         print_string("  meminfo        memory layout", theme_text); print_newline();
+        print_string("  memmap         E820 physical memory map", theme_text); print_newline();
         print_string("  version        OS version", theme_text); print_newline();
         print_string("  uptime         seconds running", theme_text); print_newline();
         print_string("  sysinfo        full system info", theme_text); print_newline();
@@ -412,7 +416,42 @@ if (str_compare(input_buffer, "help")) {
         print_string(" free / ", theme_text);
         print_int(u, theme_error);
         print_string(" used", theme_text); print_newline();
+        print_string("  RAM     : ", theme_text);
+        print_int((int)pmm_get_total_mb(), theme_success);
+        print_string(" MB (", theme_text);
+        print_int((int)pmm_get_free_frames(), theme_success);
+        print_string(" free 4KB frames)", theme_text); print_newline();
+        print_string("  Paging  : ", theme_text);
+        print_string("Enabled (CR3=", theme_success);
+        print_hex((unsigned int)vmm_get_kernel_pd(), theme_success);
+        print_string(")", theme_success); print_newline();
         print_string("  =============================", theme_text); print_newline();
+
+    } else if (str_compare(input_buffer, "memmap")) {
+        struct e820_raw {
+            unsigned int base_low, base_high;
+            unsigned int len_low, len_high;
+            unsigned int type, acpi_ext;
+        } __attribute__((packed));
+        unsigned int count = *(volatile unsigned int *)0x5000;
+        if (count > 64) count = 64;
+        struct e820_raw *entries = (struct e820_raw *)0x5004;
+
+        print_newline();
+        print_string("  BIOS E820 Physical Memory Map", theme_prompt); print_newline();
+        print_string("  ============================================", theme_text); print_newline();
+        for (unsigned int i = 0; i < count; i++) {
+            print_string("  Base=", theme_text);
+            print_hex(entries[i].base_low, theme_success);
+            print_string(" Len=", theme_text);
+            print_hex(entries[i].len_low, theme_success);
+            print_string(" ", theme_text);
+            if (entries[i].type == 1)      print_string("[Usable]", theme_success);
+            else if (entries[i].type == 2) print_string("[Reserved]", theme_error);
+            else                           print_string("[ACPI/Other]", 0x0E);
+            print_newline();
+        }
+        print_string("  ============================================", theme_text); print_newline();
 
     } else if (str_starts_with(input_buffer, "calc ")) {
         char *expr = input_buffer + 5;
@@ -677,7 +716,7 @@ void shell_handle_key(char c) {
     } else if (c == '\t') {
         char *commands[] = {
             "help", "about", "clear", "reboot", "echo",
-            "color", "meminfo", "version", "uptime", "ls",
+            "color", "meminfo", "memmap", "version", "uptime", "ls",
             "create", "write", "read", "rm", "append",
             "rename", "ps", "spawn", "kill", "sysinfo", "calc", 
             "snake", "edit", "theme", "whoami", "settings", "passwd", "adduser", "clock", "art", "top", 0

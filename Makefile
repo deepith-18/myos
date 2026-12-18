@@ -5,7 +5,7 @@ CFLAGS = -m32 -ffreestanding -fno-pic -fno-stack-protector -c
 LD = ld
 LDFLAGS = -m elf_i386 -T linker.ld --oformat binary
 
-OBJS = kernel_entry.o kernel.o serial.o keyboard.o shell.o idt.o idt_c.o pic.o \
+OBJS = kernel_entry.o kernel.o serial.o pmm.o vmm.o paging.o keyboard.o shell.o idt.o idt_c.o pic.o \
        timer.o memory.o fs.o process.o sysinfo.o snake.o editor.o users.o clock.o art.o top.o
 
 all: os.bin
@@ -13,17 +13,29 @@ all: os.bin
 boot.bin: boot.asm
 	nasm boot.asm -f bin -o boot.bin
 
+stage2.bin: stage2.asm
+	nasm stage2.asm -f bin -o stage2.bin
+
+paging.o: paging.asm
+	nasm paging.asm -f elf32 -o paging.o
+
 kernel_entry.o: kernel_entry.asm
 	nasm kernel_entry.asm -f elf32 -o kernel_entry.o
 
 idt.o: idt.asm
 	nasm idt.asm -f elf32 -o idt.o
 
-kernel.o: kernel.c serial.h
+kernel.o: kernel.c serial.h pmm.h vmm.h
 	$(CC) $(CFLAGS) kernel.c -o kernel.o
 
 serial.o: serial.c serial.h ports.h
 	$(CC) $(CFLAGS) serial.c -o serial.o
+
+pmm.o: pmm.c pmm.h serial.h
+	$(CC) $(CFLAGS) pmm.c -o pmm.o
+
+vmm.o: vmm.c vmm.h pmm.h serial.h
+	$(CC) $(CFLAGS) vmm.c -o vmm.o
 
 keyboard.o: keyboard.c
 	$(CC) $(CFLAGS) keyboard.c -o keyboard.o
@@ -70,8 +82,9 @@ art.o: art.c
 kernel.bin: $(OBJS)
 	$(LD) $(LDFLAGS) -o kernel.bin $(OBJS)
 
-os.bin: boot.bin kernel.bin
-	cat boot.bin kernel.bin > os.bin
+os.bin: boot.bin stage2.bin kernel.bin
+	cat boot.bin stage2.bin kernel.bin > os.bin
+	truncate -s 131072 os.bin
 	
 run: os.bin
 	qemu-system-x86_64 -drive format=raw,file=os.bin -display sdl,gl=on

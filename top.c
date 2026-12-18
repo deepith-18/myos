@@ -107,8 +107,8 @@ void top_run() {
     while (running) {
         unsigned int now = timer_get_ticks();
 
-        // Update every ~18 ticks (1 second) or on first run
-        if (now - last_update >= 18 || last_update == 0) {
+        // Update every 100 ticks (1 second at 100 Hz) or on first run
+        if (now - last_update >= 100 || last_update == 0) {
             last_update = now;
 
             // Update uptime

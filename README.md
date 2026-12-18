@@ -120,11 +120,11 @@ BIOS (0x7C00)
 
 ## 🗺️ Roadmap to a Full OS
 
-- [x] **Phase 1 (Day 32):** COM1 serial debug console, full `ISR 0–31` panic handler, 100 Hz PIT, `IRQ1` keyboard ring buffer
-- [ ] **Phase 2:** 2-stage LBA bootloader, `INT 15h E820` RAM map, Physical Memory Manager (PMM) & Higher-Half Paging (VMM)
-- [ ] **Phase 3:** Preemptive multitasking (`switch_to.asm` context switching + Round-Robin scheduler)
-- [ ] **Phase 4:** Ring-3 User Space, TSS, `INT 0x80` syscall ABI, and ELF32 binary loader
-- [ ] **Phase 5:** ATA PIO disk driver, VFS layer, and persistent `ext2` / `FAT32` filesystem
+- **Phase 1 (Day 32):** COM1 serial debug console, full `ISR 0–31` panic handler, 100 Hz PIT, `IRQ1` keyboard ring buffer *(Done)*
+- **Phase 2:** 2-stage LBA bootloader, `INT 15h E820` RAM map, Physical Memory Manager (PMM) & Paging (VMM)
+- **Phase 3:** Preemptive multitasking (`switch_to.asm` context switching + Round-Robin scheduler)
+- **Phase 4:** Ring-3 User Space, TSS, `INT 0x80` syscall ABI, and ELF32 binary loader
+- **Phase 5:** ATA PIO disk driver, VFS layer, and persistent `ext2` / `FAT32` filesystem
 
 ---
 

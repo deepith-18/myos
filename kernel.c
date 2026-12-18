@@ -115,6 +115,8 @@ char *users_get_current();
 char keyboard_read();
 void shell_handle_key(char c);
 #include "serial.h"
+#include "pmm.h"
+#include "vmm.h"
 
 void idt_init();
 void timer_init(unsigned int freq_hz);
@@ -127,6 +129,8 @@ void kernel_main() {
     serial_init();
     serial_print("[BOOT] DeepithOS kernel_main entered\n");
 
+    pmm_init();
+    vmm_init();
     mem_init();
     fs_init(); 
     proc_init();
